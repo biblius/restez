@@ -1,3 +1,5 @@
+//! Application data.
+
 use nom::{
     Parser,
     bytes::complete::{tag, take_until, take_until1, take_while, take_while1},
@@ -7,62 +9,142 @@ use nom::{
 };
 use std::collections::HashMap;
 
+use crate::model::{self, RequestHeader, RequestParams, WorkspaceEntry};
+
+#[derive(Debug)]
 pub struct TemplateWorkspace {
-    pub id: usize,
+    /// Workspace id.
+    pub id: i64,
+
+    /// Workspace name.
+    pub name: String,
+
     /// Workspace environment variables accessible by all
     /// child entries.
-    pub environments: Vec<TemplateWorkspaceEnvironment>,
+    pub environments: HashMap<i64, TemplateWorkspaceEnvironment>,
 
-    pub entries: Vec<TemplateEntry>,
+    /// Workspace entities, either directories or requests.
+    pub entries: HashMap<i64, TemplateEntry>,
+
+    /// Current working environment.
+    pub env_current: Option<i64>,
+
+    /// Current open request.
+    pub req_current: Option<RequestParams>,
+
+    indexes: HashMap<i64, TemplateEntry>,
 }
 
+impl From<model::Workspace> for TemplateWorkspace {
+    fn from(value: model::Workspace) -> Self {
+        Self {
+            id: value.id,
+            name: value.name,
+            environments: HashMap::new(),
+            entries: HashMap::new(),
+            env_current: None,
+            req_current: None,
+            indexes: HashMap::new(),
+        }
+    }
+}
+
+impl TemplateWorkspace {
+    pub fn update_entries(&mut self, entries: Vec<TemplateEntry>) {
+        for entry in entries.iter() {
+            // self.update_entry_recursive(entry.id(), entry);
+        }
+        self.entries = entries.into_iter().map(|e| (e.id(), e)).collect();
+    }
+
+    fn update_entry_recursive(&mut self, entry: &TemplateEntry) {
+        //self.indexes.insert(entry.id())
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct TemplateWorkspaceEnvironment {
-    pub id: usize,
+    pub id: i64,
 
     /// Workspace environment name.
     pub name: String,
 
-    /// Variables in this environment.
+    /// Variables in this environment. Maps their names to the values.
     pub variables: HashMap<String, TemplateEnvironmentVariable>,
 }
 
+#[derive(Debug, Clone)]
 pub struct TemplateEnvironmentVariable {
-    pub id: usize,
+    pub id: i64,
     pub name: String,
-    pub default_value: String,
-    pub current_value: Option<String>,
+    pub value: Option<String>,
     pub secret: bool,
 }
 
+#[derive(Debug, Clone)]
 pub enum TemplateEntry {
-    Directory(TemplateDirectory),
+    Collection(TemplateCollection),
     Request(TemplateRequest),
 }
 
-pub struct TemplateDirectory {
-    pub id: usize,
-    /// Directory variables accessible only to child entries
-    /// of this directory.
-    pub variables: HashMap<String, TemplateEnvironmentVariable>,
-
-    pub entries: Vec<TemplateEntry>,
+impl TemplateEntry {
+    pub fn id(&self) -> i64 {
+        match self {
+            TemplateEntry::Collection(c) => c.id,
+            TemplateEntry::Request(r) => r.id,
+        }
+    }
 }
 
-pub struct TemplateRequest {
-    pub id: usize,
+#[derive(Debug, Clone)]
+pub struct TemplateCollection {
+    /// Database ID of the workspace entry representing this collection.
+    pub id: i64,
 
-    pub method: String,
+    /// Child collection entries.
+    pub entries: HashMap<i64, TemplateEntry>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TemplateRequest {
+    /// Database ID of the workspace entry representing this request.
+    pub id: i64,
 
     /// Template display name
     pub name: String,
 
+    /// Request method.
+    pub method: String,
+
     /// The request URL
     pub url: String,
 
-    /// Path parameters used to substitute path segments.
-    pub path_params: HashMap<String, String>,
+    /// Request HTTP body.
+    pub body: Option<String>,
 
-    pub headers: Vec<(String, String)>,
+    /// MIME type of body used for parsing.
+    pub content_type: Option<String>,
+
+    /// HTTP header pairs.
+    pub headers: Vec<RequestHeader>,
+}
+
+impl TemplateRequest {
+    pub fn from_params_and_headers(
+        entry: WorkspaceEntry,
+        params: model::RequestParams,
+        headers: Vec<RequestHeader>,
+    ) -> Self {
+        TemplateRequest {
+            id: entry.id,
+            name: entry.name,
+            method: params.method,
+            url: params.url,
+            body: params.body,
+            content_type: params.content_type,
+            headers: headers,
+        }
+    }
 }
 
 /// A fully deconstructed URL from a template request.
@@ -202,75 +284,6 @@ pub enum Segment<'a> {
     /// The value is the name of the variable in the request configuration
     /// that contains the final path value.
     Dynamic(&'a str),
-}
-
-pub mod model {
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Debug, Clone, Serialize, Deserialize)]
-    pub struct Workspace {
-        pub id: i64,
-        pub name: String,
-    }
-
-    #[derive(Debug, Serialize, Deserialize)]
-    pub struct WorkspaceEnv {
-        pub id: i64,
-        pub workspace_id: i64,
-        pub name: String,
-    }
-
-    #[derive(Debug, Serialize, Deserialize)]
-    pub struct WorkspaceEnvVariable {
-        pub id: i64,
-        pub env_id: i64,
-        pub name: String,
-        pub value: String,
-        pub secret: bool,
-    }
-
-    #[derive(Debug, Serialize, Deserialize)]
-    pub struct Collection {
-        pub id: i64,
-        pub workspace_id: i64,
-        pub parent_id: Option<i64>,
-        pub name: String,
-        pub r#type: String, // `type` is a reserved keyword in Rust
-    }
-
-    #[derive(Debug, Serialize, Deserialize)]
-    pub struct CollectionVariable {
-        pub id: i64,
-        pub collection_id: i64,
-        pub name: String,
-        pub value: String,
-    }
-
-    #[derive(Debug, Serialize, Deserialize)]
-    pub struct HttpRequest {
-        pub id: i64,
-        pub workspace_id: i64,
-        pub collection_id: Option<i64>,
-        pub name: String,
-        pub method: String,
-        pub url: String,
-    }
-
-    #[derive(Debug, Serialize, Deserialize)]
-    pub struct RequestBody {
-        pub id: i64,
-        pub request_id: i64,
-        pub content_type: String,
-        pub body: String,
-    }
-
-    #[derive(Debug, Serialize, Deserialize)]
-    pub struct RequestHeader {
-        pub id: i64,
-        pub request_id: i64,
-        pub name: String,
-        pub value: String,
-    }
 }
 
 #[cfg(test)]
