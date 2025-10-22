@@ -1,5 +1,9 @@
 //! Application data.
 
+use iced::{
+    Element, Length, Padding,
+    widget::{horizontal_space, row, scrollable, text},
+};
 use nom::{
     Parser,
     bytes::complete::{tag, take_until, take_until1, take_while, take_while1},
@@ -7,11 +11,19 @@ use nom::{
     multi::many0,
     sequence::{preceded, separated_pair},
 };
-use std::collections::HashMap;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    rc::Rc,
+};
 
-use crate::model::{self, RequestHeader, RequestParams, WorkspaceEntry};
+use crate::{
+    Message,
+    db::{Workspace, WorkspaceEntry},
+    menu::{WorkspaceActionMenu, WorkspaceEntryActionMenu},
+    model::{WorkspaceCollection, WorkspaceEntryItem, WorkspaceRequest},
+};
 
-#[derive(Debug)]
 pub struct TemplateWorkspace {
     /// Workspace id.
     pub id: i64,
@@ -21,49 +33,276 @@ pub struct TemplateWorkspace {
 
     /// Workspace environment variables accessible by all
     /// child entries.
-    pub environments: HashMap<i64, TemplateWorkspaceEnvironment>,
+    pub environments: HashMap<i64, WorkspaceEnvironment>,
 
     /// Workspace entities, either directories or requests.
-    pub entries: HashMap<i64, TemplateEntry>,
+    entries: Vec<RCell<WorkspaceNode>>,
 
     /// Current working environment.
     pub env_current: Option<i64>,
 
     /// Current open request.
-    pub req_current: Option<RequestParams>,
+    req_current: Option<RequestNode>,
 
-    indexes: HashMap<i64, TemplateEntry>,
+    /// Indexes entry IDs directly to their nodes.
+    indexes: HashMap<i64, Rc<RefCell<WorkspaceNode>>>,
+
+    /// Workspace menus for adding entries.
+    pub menus: HashMap<i64, WorkspaceEntryActionMenu>,
+
+    pub menu: WorkspaceActionMenu,
 }
 
-impl From<model::Workspace> for TemplateWorkspace {
-    fn from(value: model::Workspace) -> Self {
+impl std::fmt::Debug for TemplateWorkspace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Extract entry IDs to avoid recursive printing
+        let mut entries = HashMap::<i64, Vec<i64>>::new();
+
+        let mut queue = VecDeque::new();
+
+        for entry in self.entries.iter() {
+            queue.push_back(entry.clone());
+        }
+
+        while let Some(node) = queue.pop_front() {
+            let node = &*node.borrow();
+
+            entries
+                .entry(node.id())
+                .and_modify(|children| {
+                    children.extend(node.children().iter().map(|c| c.borrow().id()))
+                })
+                .or_insert(node.children().iter().map(|c| c.borrow().id()).collect());
+
+            queue.extend(node.children().iter().cloned());
+        }
+
+        let indexes = self
+            .indexes
+            .iter()
+            .map(|(k, v)| (k, v.borrow().entry().clone()))
+            .collect::<HashMap<_, _>>();
+
+        f.debug_struct("TemplateWorkspace")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("environments", &self.environments)
+            .field("entries", &entries)
+            .field("env_current", &self.env_current)
+            .field("req_current", &self.req_current)
+            .field("indexes", &indexes)
+            .field("menus", &self.menus)
+            .field("menu", &self.menu)
+            .finish()
+    }
+}
+
+impl From<Workspace> for TemplateWorkspace {
+    fn from(value: Workspace) -> Self {
         Self {
             id: value.id,
-            name: value.name,
+            name: value.name.clone(),
             environments: HashMap::new(),
-            entries: HashMap::new(),
+            entries: Vec::new(),
             env_current: None,
             req_current: None,
             indexes: HashMap::new(),
+            menus: HashMap::new(),
+            menu: WorkspaceActionMenu::new(value.id, value.name),
         }
     }
 }
 
 impl TemplateWorkspace {
-    pub fn update_entries(&mut self, entries: Vec<TemplateEntry>) {
-        for entry in entries.iter() {
-            // self.update_entry_recursive(entry.id(), entry);
-        }
-        self.entries = entries.into_iter().map(|e| (e.id(), e)).collect();
+    pub fn view(&self) -> Element<'static, Message> {
+        match self.req_current {
+            Some(ref _req) => {
+                // TODO: Display request
+                // iced::widget::container("TODO: Request editor");
+            }
+
+            None => {
+                // TODO: Display workspace stuff
+                // iced::widget::container(sidebar)
+            }
+        };
+
+        let mut sidebar = vec![];
+        let mut visited = Vec::new();
+
+        self.sidebar_recursive(&mut sidebar, &self.entries, &mut visited, 0);
+
+        scrollable(
+            iced::widget::column![self.menu.view(), horizontal_space()]
+                .extend(sidebar)
+                .width(600),
+        )
+        .height(Length::Fill)
+        .into()
     }
 
-    fn update_entry_recursive(&mut self, entry: &TemplateEntry) {
-        //self.indexes.insert(entry.id())
+    fn sidebar_recursive(
+        &self,
+        sidebar: &mut Vec<Element<'static, Message>>,
+        entries: &[RCell<WorkspaceNode>],
+        visited: &mut Vec<i64>,
+        indent: u16,
+    ) {
+        for entry in entries {
+            let entry = &*entry.borrow();
+            visited.push(entry.entry().id);
+            match entry {
+                WorkspaceNode::Collection(col) => {
+                    let id = col.entry.entry.id;
+                    let Some(menu) = self.menus.get(&id) else {
+                        tracing::warn!("Missing menu for collection {id}");
+                        continue;
+                    };
+
+                    let row = row![menu.view()].padding(Padding::ZERO.left(indent));
+                    sidebar.push(row.into());
+                    self.sidebar_recursive(sidebar, &col.entries, visited, indent + 10);
+                }
+                WorkspaceNode::Request(req) => {
+                    sidebar.push(
+                        row![text(if req.request.entry.name.is_empty() {
+                            "New request".to_string()
+                        } else {
+                            req.request.entry.name.clone()
+                        })]
+                        .padding(Padding::ZERO.left(indent))
+                        .into(),
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn insert_entry(&mut self, entry: WorkspaceEntryItem) {
+        let parent = entry.parent_id();
+
+        let id = entry.id();
+        let entry = Rc::new(RefCell::new(match entry {
+            WorkspaceEntryItem::Collection(col) => {
+                let entry = &col.entry;
+                self.menus.insert(
+                    entry.id,
+                    WorkspaceEntryActionMenu::new(entry.id, entry.name.clone()),
+                );
+                WorkspaceNode::Collection(CollectionNode {
+                    entry: col,
+                    parent: parent.as_ref().and_then(|p| self.indexes.get(p).cloned()),
+                    entries: vec![],
+                })
+            }
+            WorkspaceEntryItem::Request(req) => WorkspaceNode::Request(RequestNode {
+                parent: parent.as_ref().and_then(|p| self.indexes.get(p).cloned()),
+                request: req,
+            }),
+        }));
+
+        self.indexes.insert(id, entry.clone());
+
+        let Some(parent) = parent else {
+            self.entries.push(entry);
+            return;
+        };
+
+        let Some(parent) = self.indexes.get_mut(&parent) else {
+            return;
+        };
+
+        match &mut *parent.borrow_mut() {
+            WorkspaceNode::Collection(col) => col.entries.push(entry),
+            WorkspaceNode::Request(_) => {}
+        }
+    }
+
+    pub fn update_entries(&mut self, entries: Vec<WorkspaceEntryItem>) {
+        let entries = entries
+            .into_iter()
+            .map(|entry| {
+                Rc::new(RefCell::new(match entry {
+                    WorkspaceEntryItem::Collection(col) => {
+                        WorkspaceNode::Collection(CollectionNode {
+                            entry: col,
+                            parent: None,
+                            entries: vec![],
+                        })
+                    }
+                    WorkspaceEntryItem::Request(req) => WorkspaceNode::Request(RequestNode {
+                        parent: None,
+                        request: req,
+                    }),
+                }))
+            })
+            .collect::<Vec<_>>();
+
+        let mut roots = vec![];
+        let mut children = vec![];
+
+        // Index all entries
+        for entry in entries.iter() {
+            self.indexes.insert(entry.borrow().id(), entry.clone());
+
+            if entry.borrow().entry().parent_id.is_some() {
+                children.push(entry.clone())
+            } else {
+                roots.push(entry.clone())
+            }
+        }
+
+        for child in children.iter() {
+            let parent = child.borrow().entry().parent_id.unwrap();
+            match &mut *self.indexes[&parent].borrow_mut() {
+                WorkspaceNode::Collection(col) => col.entries.push(child.clone()),
+                WorkspaceNode::Request(_) => {}
+            }
+        }
+
+        let mut menus = HashMap::new();
+
+        for entry in entries.iter() {
+            let entry = entry.borrow();
+
+            match &*entry {
+                WorkspaceNode::Collection(col) => {
+                    let entry = &col.entry.entry;
+                    menus.insert(
+                        entry.id,
+                        WorkspaceEntryActionMenu::new(entry.id, entry.name.clone()),
+                    );
+                    Self::index_menus(&mut menus, col);
+                }
+                WorkspaceNode::Request(_) => {}
+            }
+        }
+
+        self.entries = roots;
+        self.menus = menus;
+
+        tracing::debug!("Loaded workspace: {self:#?}");
+    }
+
+    fn index_menus(menus: &mut HashMap<i64, WorkspaceEntryActionMenu>, col: &CollectionNode) {
+        let entry = &col.entry.entry;
+        menus.insert(
+            entry.id,
+            WorkspaceEntryActionMenu::new(entry.id, entry.name.clone()),
+        );
+        for entry in col.entries.iter() {
+            match &*entry.borrow() {
+                WorkspaceNode::Collection(col) => {
+                    Self::index_menus(menus, col);
+                }
+                WorkspaceNode::Request(_) => {}
+            }
+        }
     }
 }
 
 #[derive(Debug, Clone)]
-pub struct TemplateWorkspaceEnvironment {
+pub struct WorkspaceEnvironment {
     pub id: i64,
 
     /// Workspace environment name.
@@ -81,68 +320,55 @@ pub struct TemplateEnvironmentVariable {
     pub secret: bool,
 }
 
-#[derive(Debug, Clone)]
-pub enum TemplateEntry {
-    Collection(TemplateCollection),
-    Request(TemplateRequest),
+pub type RCell<T> = Rc<RefCell<T>>;
+
+#[derive(Debug)]
+enum WorkspaceNode {
+    Collection(CollectionNode),
+    Request(RequestNode),
 }
 
-impl TemplateEntry {
-    pub fn id(&self) -> i64 {
+impl WorkspaceNode {
+    fn entry(&self) -> &WorkspaceEntry {
         match self {
-            TemplateEntry::Collection(c) => c.id,
-            TemplateEntry::Request(r) => r.id,
+            WorkspaceNode::Collection(c) => &c.entry.entry,
+            WorkspaceNode::Request(r) => &r.request.entry,
+        }
+    }
+
+    fn set_parent(&mut self, parent: RCell<WorkspaceNode>) {
+        match self {
+            WorkspaceNode::Collection(col) => col.parent = Some(parent),
+            WorkspaceNode::Request(req) => req.parent = Some(parent),
+        }
+    }
+
+    fn children(&self) -> &[RCell<WorkspaceNode>] {
+        match self {
+            WorkspaceNode::Collection(col) => col.entries.iter().as_slice(),
+            WorkspaceNode::Request(_) => &[],
         }
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct TemplateCollection {
-    /// Database ID of the workspace entry representing this collection.
-    pub id: i64,
-
-    /// Child collection entries.
-    pub entries: HashMap<i64, TemplateEntry>,
+#[derive(Debug)]
+struct CollectionNode {
+    entry: WorkspaceCollection,
+    parent: Option<RCell<WorkspaceNode>>,
+    entries: Vec<RCell<WorkspaceNode>>,
 }
 
-#[derive(Debug, Clone)]
-pub struct TemplateRequest {
-    /// Database ID of the workspace entry representing this request.
-    pub id: i64,
-
-    /// Template display name
-    pub name: String,
-
-    /// Request method.
-    pub method: String,
-
-    /// The request URL
-    pub url: String,
-
-    /// Request HTTP body.
-    pub body: Option<String>,
-
-    /// MIME type of body used for parsing.
-    pub content_type: Option<String>,
-
-    /// HTTP header pairs.
-    pub headers: Vec<RequestHeader>,
+#[derive(Debug)]
+struct RequestNode {
+    parent: Option<RCell<WorkspaceNode>>,
+    request: WorkspaceRequest,
 }
 
-impl TemplateRequest {
-    pub fn from_params_and_headers(
-        entry: WorkspaceEntry,
-        params: model::RequestParams,
-        headers: Vec<RequestHeader>,
-    ) -> Self {
-        TemplateRequest {
-            id: entry.id,
-            name: entry.name,
-            method: params.method,
-            url: params.url,
-            body: params.body,
-            content_type: params.content_type,
-            headers: headers,
+impl WorkspaceNode {
+    pub fn id(&self) -> i64 {
+        match self {
+            WorkspaceNode::Collection(c) => c.entry.entry.id,
+            WorkspaceNode::Request(r) => r.request.entry.id,
         }
     }
 }
