@@ -1,10 +1,11 @@
 use crate::{
     data::{TemplateEnvironmentVariable, WorkspaceEnvironment},
-    model::{WorkspaceCollection, WorkspaceEntryItem, WorkspaceRequest},
+    model::{WorkspaceCollection, WorkspaceEntryItem},
+    request::{ContentType, WorkspaceRequest},
 };
 use sqlx::Type;
 use sqlx::sqlite::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone)]
 pub struct Workspace {
@@ -43,7 +44,7 @@ pub struct RequestParams {
     pub id: i64,
     pub method: String,
     pub url: String,
-    pub content_type: Option<String>,
+    pub content_type: Option<ContentType>,
     pub body: Option<String>,
 }
 
@@ -159,7 +160,7 @@ pub async fn create_workspace_entry(
                 .await
                 .map_err(|e| format!("Failed to start transaction: {}", e))?;
 
-            let request = sqlx::query_as!(
+            let entry = sqlx::query_as!(
                 WorkspaceEntry,
                 r#"INSERT INTO workspace_entries(name, workspace_id, parent_id, type) VALUES (?, ?, ?, ?) 
                    RETURNING id, workspace_id, name, parent_id, type"#,
@@ -172,7 +173,7 @@ pub async fn create_workspace_entry(
             sqlx::query!(
                 "INSERT INTO request_params(workspace_id, request_id, method, url) VALUES (?, ?, ?, ?)",
                 workspace_id,
-                request.id,
+                entry.id,
                 method,
                 url
             )
@@ -184,14 +185,7 @@ pub async fn create_workspace_entry(
                 .await
                 .map_err(|e| format!("Failed to commit transaction: {}", e))?;
 
-            let request = WorkspaceRequest {
-                entry: request,
-                method,
-                url,
-                body: None,
-                content_type: None,
-                headers: vec![],
-            };
+            let request = WorkspaceRequest::new(entry, method, url);
 
             Ok(WorkspaceEntryItem::Request(request))
         }
@@ -204,7 +198,7 @@ pub async fn get_workspace_entries(
 ) -> Result<Vec<WorkspaceEntryItem>, String> {
     let entries = sqlx::query_as!(
         WorkspaceEntry,
-        "SELECT id, workspace_id, parent_id, name, type FROM workspace_entries WHERE workspace_id = ?",
+        "SELECT id, workspace_id, parent_id, name, type FROM workspace_entries WHERE workspace_id = ? ORDER BY type DESC",
         workspace_id,
     )
     .fetch_all(&db)
@@ -214,7 +208,7 @@ pub async fn get_workspace_entries(
     let mut request_params: HashMap<i64, RequestParams> = sqlx::query_as!(
         RequestParams,
         r#"
-           SELECT rp.request_id as id, method as 'method!', url as 'url!', content_type, body
+           SELECT rp.request_id as id, method as 'method!', url as 'url!', content_type as "content_type: _", body
            FROM request_params rp
            LEFT JOIN request_bodies rb ON rp.request_id = rb.request_id
            WHERE workspace_id = ? 

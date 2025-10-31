@@ -1,11 +1,8 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use iced::Padding;
-use iced::widget::text;
+use iced::widget::{space, text};
+use iced::{Alignment, Padding};
 use iced::{
     Element, Length,
-    widget::{button, column, horizontal_rule, row, scrollable, text::Wrapping, text_input},
+    widget::{button, column, row, scrollable, text::Wrapping, text_input},
 };
 
 use iced_aw::{
@@ -14,8 +11,7 @@ use iced_aw::{
 };
 
 use crate::Message;
-use crate::data::TemplateWorkspace;
-use crate::db::WorkspaceEntryType;
+use crate::db::{Workspace, WorkspaceEntryType};
 
 #[derive(Clone, Debug)]
 pub enum WorkspaceMenuMessage {
@@ -43,15 +39,17 @@ impl WorkspaceMenu {
 
     pub fn view<'a>(
         &'a self,
-        workspaces: &'a [Rc<RefCell<TemplateWorkspace>>],
+        workspaces: &'a [Workspace],
         new_ws_buffer: &'a str,
     ) -> Element<'a, Message> {
-        let underlay = row!(
+        let underlay = row![
             button("Workspace").on_press(Message::WorkspaceMenu(WorkspaceMenuMessage::Expand))
-        );
+        ]
+        .padding(Padding::ZERO.left(2.5).top(2.5).bottom(2.5));
 
         let mut options = column![
-            column![text("Add"), horizontal_rule(8)].padding(Padding::ZERO.bottom(1)),
+            column![text("Add"), iced::widget::rule::horizontal(8)]
+                .padding(Padding::ZERO.bottom(1)),
             row![
                 text_input("Workspace name", new_ws_buffer)
                     .width(Length::FillPortion(11))
@@ -61,11 +59,12 @@ impl WorkspaceMenu {
                     .on_press(Message::AddWorkspace),
             ]
             .padding(Padding::ZERO.bottom(4)),
-            column![text("Select"), horizontal_rule(8)].padding(Padding::ZERO.bottom(1))
+            column![text("Select"), iced::widget::rule::horizontal(8)]
+                .padding(Padding::ZERO.bottom(1))
         ];
 
         options = options.extend(self.choices.iter().map(|choice| {
-            button(text(workspaces[*choice].borrow().name.clone()).wrapping(Wrapping::None))
+            button(text(&workspaces[*choice].name).wrapping(Wrapping::None))
                 .on_press(Message::WorkspaceMenu(WorkspaceMenuMessage::Select(
                     *choice,
                 )))
@@ -84,7 +83,7 @@ impl WorkspaceMenu {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct WorkspaceActionMenu {
     /// Workspace ID.
     pub id: i64,
@@ -107,17 +106,20 @@ impl WorkspaceActionMenu {
                 self.expanded = false;
             }
             EntryMenuMessage::Dismiss(_) => self.expanded = false,
-            EntryMenuMessage::Expand(_) => self.expanded = !self.expanded,
+            EntryMenuMessage::ExpandSubmenu(_) => self.expanded = !self.expanded,
+            EntryMenuMessage::Expand(_) => {}
         }
     }
 
-    pub fn view(&self) -> Element<'static, Message> {
-        let underlay = row![
-            text(self.name.clone()).width(Length::FillPortion(11)),
-            button("+")
-                .on_press(Message::EntryMenu(EntryMenuMessage::Expand(None)))
-                .width(Length::Fill)
-        ];
+    pub fn view<'a>(&'a self) -> Element<'a, Message> {
+        let underlay = iced::widget::container(
+            row![
+                text(&self.name),
+                iced::widget::space::horizontal().width(Length::Fill),
+                button("...").on_press(Message::EntryMenu(EntryMenuMessage::ExpandSubmenu(None)))
+            ]
+            .align_y(Alignment::Center),
+        );
 
         let add_col = AddEntryParams {
             parent_id: None,
@@ -149,11 +151,12 @@ impl WorkspaceActionMenu {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct WorkspaceEntryActionMenu {
     /// Entry ID.
     pub id: i64,
     pub name: String,
+    pub submenu_expanded: bool,
     pub expanded: bool,
 }
 
@@ -162,6 +165,7 @@ impl WorkspaceEntryActionMenu {
         Self {
             id,
             name,
+            submenu_expanded: false,
             expanded: false,
         }
     }
@@ -169,22 +173,34 @@ impl WorkspaceEntryActionMenu {
     pub fn update(&mut self, message: &EntryMenuMessage) {
         match message {
             EntryMenuMessage::Add(_) => {
-                self.expanded = false;
+                self.submenu_expanded = false;
             }
-            EntryMenuMessage::Dismiss(_) => self.expanded = false,
+            EntryMenuMessage::Dismiss(_) => self.submenu_expanded = false,
+            EntryMenuMessage::ExpandSubmenu(_) => self.submenu_expanded = !self.submenu_expanded,
             EntryMenuMessage::Expand(_) => self.expanded = !self.expanded,
         }
     }
 
-    pub fn view(&self) -> Element<'static, Message> {
-        let underlay = row![
-            text(if self.name.is_empty() {
-                "New Collection".to_string()
-            } else {
-                self.name.clone()
-            }),
-            button("+").on_press(Message::EntryMenu(EntryMenuMessage::Expand(Some(self.id))))
-        ];
+    pub fn view<'a>(&'a self, indent: f32) -> Element<'a, Message> {
+        let spacing = space::horizontal().width(indent);
+
+        let underlay = iced::widget::container(row![
+            spacing,
+            button(if self.expanded { "v" } else { ">" })
+                .on_press(Message::EntryMenu(EntryMenuMessage::Expand(Some(self.id)))),
+            row![
+                text(if self.name.is_empty() {
+                    "New Collection"
+                } else {
+                    &self.name
+                }),
+                space::horizontal().width(Length::Fill),
+                button("...").on_press(Message::EntryMenu(EntryMenuMessage::ExpandSubmenu(Some(
+                    self.id
+                ))))
+            ]
+            .align_y(Alignment::Center),
+        ]);
 
         let add_col = AddEntryParams {
             parent_id: Some(self.id),
@@ -213,7 +229,7 @@ impl WorkspaceEntryActionMenu {
                 )))),
         ];
 
-        DropDown::new(underlay, options, self.expanded)
+        DropDown::new(underlay, options, self.submenu_expanded)
             .width(600)
             .on_dismiss(Message::EntryMenu(EntryMenuMessage::Dismiss(Some(self.id))))
             .alignment(drop_down::Alignment::BottomEnd)
@@ -227,6 +243,7 @@ impl WorkspaceEntryActionMenu {
 pub enum EntryMenuMessage {
     Add((Option<i64>, AddEntryParams)),
     Dismiss(Option<i64>),
+    ExpandSubmenu(Option<i64>),
     Expand(Option<i64>),
 }
 

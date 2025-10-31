@@ -1,47 +1,9 @@
-use crate::db::{RequestHeader, RequestParams, WorkspaceEntry};
+use crate::{db::WorkspaceEntry, request::WorkspaceRequest};
 
 #[derive(Debug, Clone)]
 pub struct WorkspaceCollection {
     /// Database entry of the workspace entry representing this collection.
     pub entry: WorkspaceEntry,
-}
-
-#[derive(Debug, Clone)]
-pub struct WorkspaceRequest {
-    /// Workspace entry representing this request.
-    pub entry: WorkspaceEntry,
-
-    /// Request method.
-    pub method: String,
-
-    /// The request URL
-    pub url: String,
-
-    /// Request HTTP body.
-    pub body: Option<String>,
-
-    /// MIME type of body used for parsing.
-    pub content_type: Option<String>,
-
-    /// HTTP header pairs.
-    pub headers: Vec<RequestHeader>,
-}
-
-impl WorkspaceRequest {
-    pub fn from_params_and_headers(
-        entry: WorkspaceEntry,
-        params: RequestParams,
-        headers: Vec<RequestHeader>,
-    ) -> Self {
-        WorkspaceRequest {
-            entry,
-            method: params.method,
-            url: params.url,
-            body: params.body,
-            content_type: params.content_type,
-            headers: headers,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
