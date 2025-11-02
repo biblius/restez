@@ -1,11 +1,11 @@
 use crate::{
     data::{TemplateEnvironmentVariable, WorkspaceEnvironment},
     model::{WorkspaceCollection, WorkspaceEntryItem},
-    request::{ContentType, WorkspaceRequest},
+    request::{WorkspaceRequest, ctype::ContentType},
 };
 use sqlx::Type;
 use sqlx::sqlite::SqlitePool;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
 pub struct Workspace {

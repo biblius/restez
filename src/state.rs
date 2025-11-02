@@ -1,6 +1,10 @@
 pub mod pane;
 
-use std::f32::consts::PI;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    error::Error,
+    f32::consts::PI,
+};
 
 use iced::{
     Element,
@@ -8,14 +12,15 @@ use iced::{
     Task,
     widget::{container, pane_grid, row, text},
 };
+use tracing::Instrument;
 
 use crate::{
     Message,
     data::TemplateWorkspace,
     db::{self, Workspace, WorkspaceEntryCreate},
     menu::{EntryMenuMessage, WorkspaceMenu, WorkspaceMenuMessage},
-    request::{self, RequestMessage},
-    resizeable::Resizable,
+    request::{self, HttpResponse, RequestMessage, ResponseMessage},
+    resizeable::{ResizableX, ResizableY},
     state::pane::Pane,
 };
 
@@ -34,14 +39,19 @@ pub struct AppState {
 
     pub(super) panes: Option<iced::widget::pane_grid::State<Pane>>,
 
-    pub focus: Option<pane_grid::Pane>,
+    pub(super) focus: Option<pane_grid::Pane>,
 
-    main: Resizable,
+    main: ResizableX,
 
     req_current: Option<i64>,
 
-    // HTTP client, also Arc and cheap to clone.
+    /// HTTP client, just an Arc so cheap to clone.
     http_client: reqwest::Client,
+
+    /// Latest response per request executed. Initially empty.
+    responses: HashMap<i64, HttpResponse>,
+    req_running: HashSet<i64>,
+    // req_views: BTreeMap<i64, ResizableY>,
 }
 
 impl Default for AppState {
@@ -72,24 +82,12 @@ impl AppState {
             ws_current: None,
             panes: None,
             focus: None,
-            main: Resizable::new(300., 100., 1000.),
+            main: ResizableX::new(300., 100., 1000.),
             req_current: None,
             http_client: reqwest::Client::new(),
-        }
-    }
-
-    pub fn view_panes<'a>(&'a self) -> Element<'a, Message> {
-        if let Some(panes) = self.panes.as_ref() {
-            // If a pane grid is present, it means a request is loaded.
-            let request = self
-                .ws_current
-                .as_ref()
-                .unwrap()
-                .get_request(self.req_current.unwrap());
-
-            self.view_pane_content(request, panes)
-        } else {
-            container("Select a request to begin").into()
+            responses: HashMap::new(),
+            req_running: HashSet::new(),
+            // req_views: BTreeMap::new(),
         }
     }
 
@@ -125,10 +123,6 @@ impl AppState {
 
         let main = self.main.view(side, main);
 
-        // let main = iced::widget::row![side, main]
-        //     .spacing(20)
-        //     .width(Length::FillPortion(3));
-
         return iced::widget::container(
             iced::widget::column![
                 menus,
@@ -139,6 +133,21 @@ impl AppState {
             .height(Fill),
         )
         .into();
+    }
+
+    pub fn view_panes<'a>(&'a self) -> Element<'a, Message> {
+        if let Some(panes) = self.panes.as_ref() {
+            // If a pane grid is present, it means a request is loaded.
+            let request = self
+                .ws_current
+                .as_ref()
+                .unwrap()
+                .get_request(self.req_current.unwrap());
+
+            self.view_pane_content(request, panes)
+        } else {
+            container("Select a request to begin").into()
+        }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -164,7 +173,7 @@ impl AppState {
         }
 
         #[cfg(debug_assertions)]
-        if !matches!(message, Message::Resizable(_)) {
+        if !matches!(message, Message::Resizable(_)) && !matches!(message, Message::Response(_)) {
             tracing::debug!("Message: {message:#?}");
         }
 
@@ -300,6 +309,9 @@ impl AppState {
             }
             Message::RequestSelected(id) => {
                 self.req_current = Some(id);
+                // if !self.req_views.contains_key(&id) {
+                //     self.req_views.insert(id, ResizableY::default());
+                // }
                 let pane_state = iced::widget::pane_grid::State::new(Pane {
                     id,
                     is_pinned: false,
@@ -309,7 +321,12 @@ impl AppState {
             }
             Message::Noop => {}
             Message::Pane(msg) => self.update_panes(msg),
-            Message::Resizable(e) => self.main.update(e),
+            Message::Resizable(e) => {
+                self.main.update(e.clone());
+                if let Some(req) = self.req_current {
+                    // self.req_views.get_mut(&req).as_mut().unwrap().update(e);
+                }
+            }
             Message::Request(request_message) => match request_message {
                 RequestMessage::UrlUpdated(url) => {
                     let req = self
@@ -320,16 +337,29 @@ impl AppState {
                     req.url = url;
                 }
                 RequestMessage::Run(id) => {
+                    self.req_running.insert(id);
+
                     let req = self.ws_current.as_mut().unwrap().get_request(id);
 
                     return Task::perform(
-                        request::send(self.http_client.clone(), req.clone().try_into().unwrap()),
-                        |result| {
-                            match result {
-                                Ok(res) => println!("success: {res:?}"),
-                                Err(e) => println!("error: {e}"),
-                            };
-                            Message::Noop
+                        {
+                            let span = tracing::debug_span!("req");
+                            request::send(self.http_client.clone(), req.clone().try_into().unwrap())
+                                .instrument(span)
+                        },
+                        move |result| match result {
+                            Ok(res) => Message::Response(ResponseMessage::Success(id, res)),
+                            Err(e) => {
+                                tracing::error!("error sending request: {e}");
+                                let mut source = e.source();
+                                while let Some(e) = source {
+                                    tracing::error!("  - {e}");
+                                    source = e.source();
+                                }
+                                // TODO: requests can fail for various reasons, not just
+                                // during sending
+                                Message::Response(ResponseMessage::Error(id, e.to_string()))
+                            }
                         },
                     );
                 }
@@ -346,6 +376,17 @@ impl AppState {
                         }
                         request::RequestSectionUpdate::Body => req.show_body = !req.show_body,
                     }
+                }
+            },
+            Message::Response(msg) => match msg {
+                ResponseMessage::Success(req_id, res) => {
+                    self.req_running.remove(&req_id);
+                    self.responses.insert(req_id, res);
+                    tracing::debug!("response inserted");
+                }
+                ResponseMessage::Error(req_id, e) => {
+                    self.req_running.remove(&req_id);
+                    tracing::info!("TODO: Display error for req {req_id}; {e}")
                 }
             },
         }

@@ -2,10 +2,10 @@ use iced::{
     Alignment::Center,
     Color, Element,
     Length::Fill,
-    widget::{PaneGrid, button, column, container, pane_grid, row, scrollable, text},
+    widget::{PaneGrid, button, container, pane_grid, row, text},
 };
 
-use crate::{AppState, Message, request::WorkspaceRequest};
+use crate::{AppState, Message, request::WorkspaceRequest, resizeable::ResizableY};
 
 const PANE_ID_COLOR_UNFOCUSED: Color = Color::from_rgb(0.7, 0.2, 0.2);
 const PANE_ID_COLOR_FOCUSED: Color = Color::from_rgb(0.2, 0.2, 0.2);
@@ -158,13 +158,21 @@ impl AppState {
                     style::title_bar_active
                 });
 
-            pane_grid::Content::new(iced::widget::responsive(move |size| request.view()))
-                .title_bar(title_bar)
-                .style(if is_focused {
-                    style::pane_focused
-                } else {
-                    style::pane_active
-                })
+            pane_grid::Content::new(iced::widget::responsive(move |_| {
+                let req = request.view_req();
+                let res = request.view_res(
+                    self.responses.get(&request.entry.id),
+                    self.req_running.contains(&request.entry.id),
+                );
+
+                Element::from(ResizableY::new(req, res)) // .explain(Color::from_rgb(1., 0., 0.))
+            }))
+            .title_bar(title_bar)
+            .style(if is_focused {
+                style::pane_focused
+            } else {
+                style::pane_active
+            })
         })
         .width(Fill)
         .height(Fill)

@@ -1,5 +1,6 @@
 mod data;
 mod db;
+mod error;
 mod menu;
 mod model;
 mod request;
@@ -9,22 +10,22 @@ mod state;
 use std::collections::HashMap;
 use std::i64;
 
-use reqwest::Body;
-use reqwest::header::{self, HeaderMap, HeaderValue};
-
 use crate::data::WorkspaceEnvironment;
 use crate::db::Workspace;
+use crate::error::AppError;
 use crate::menu::{EntryMenuMessage, WorkspaceMenuMessage};
 use crate::model::WorkspaceEntryItem;
-use crate::request::{ContentType, HttpRequestParameters, RequestMessage};
-use crate::resizeable::{Resizable, ResizeableMessage};
+use crate::request::{RequestMessage, ResponseMessage};
+use crate::resizeable::{ResizableX, ResizeableMessage};
 use crate::state::AppState;
 use crate::state::pane::PaneMessage;
+
+pub type AppResult<T> = Result<T, AppError>;
 
 fn main() -> iced::Result {
     tracing_subscriber::fmt::init();
     iced::application(AppState::default, AppState::update, AppState::view)
-        .subscription(|_| Resizable::subscribe())
+        .subscription(|_| resizeable::subscribe())
         .run()
 }
 
@@ -49,5 +50,9 @@ pub enum Message {
 
     Resizable(ResizeableMessage),
 
+    /// Messages from working on requests in the main view.
     Request(RequestMessage),
+
+    /// Message triggered when a response is received from a sent request.
+    Response(ResponseMessage),
 }

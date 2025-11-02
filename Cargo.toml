@@ -6,16 +6,18 @@ authors = ["biblius"]
 edition = "2024"
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
 sqlx = { version = "0.8.6", features = ["sqlite", "runtime-tokio"] }
-reqwest = { version = "0.12.15", features = ["multipart"] }
-tokio = { version = "1.44.1", features = ["macros"] }                # boa_engine = "0.19.0"
+reqwest = { version = "0.12.15", features = ["multipart", "json", "charset"] }
+tokio = { version = "1.44.1", features = ["macros"] }
+# boa_engine = "0.19.0"
 nom = "8.0.0"
 
 # Because 0.13.1 does not have widget::responsive even though
 # it is there in the docs???????
-iced = { version = "0.14.0-dev", features = ["tokio", "debug"] }
+# iced = { version = "0.14.0-dev", features = ["tokio", "debug"] }
+iced = { version = "0.14.0-dev", features = ["tokio", "advanced"] }
 iced_aw = { version = "0.13.0-dev", features = [
 	"menu",
 	"quad",
@@ -25,6 +27,8 @@ iced_aw = { version = "0.13.0-dev", features = [
 
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
+thiserror = "2.0.17"
+mime = "0.3.17"
 
 [patch.crates-io]
 iced = { git = "https://github.com/iced-rs/iced.git", rev = "26dfcb6d42a5cdd38ef0f75000484eaf4693f89a" }
