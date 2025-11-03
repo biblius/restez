@@ -3,6 +3,7 @@ pub mod url;
 
 use iced::widget::scrollable;
 
+use iced::Length;
 use iced::{
     Element,
     Length::{Fill, FillPortion},
@@ -142,16 +143,17 @@ impl WorkspaceRequest {
             .on_press(Message::Request(RequestMessage::SectionUpdate(
                 RequestSectionUpdate::Params
             ))),
-            rule::horizontal(4)
         ];
 
         if self.show_params {
             param_section = param_section.push(text("TODO: REQUEST PARAMS"));
         }
 
+        param_section = param_section.push(rule::horizontal(4));
+
         // Section for custom headers
         let mut header_section = column![
-            button(text(if self.show_params {
+            button(text(if self.show_headers {
                 "v Headers"
             } else {
                 "> Headers"
@@ -159,25 +161,35 @@ impl WorkspaceRequest {
             .on_press(Message::Request(RequestMessage::SectionUpdate(
                 RequestSectionUpdate::Headers
             ))),
-            rule::horizontal(4),
         ];
 
         if self.show_headers {
             header_section = header_section.push(text("TODO: REQUEST HEADERS"));
         }
 
+        header_section = header_section.push(rule::horizontal(4));
+
         let mut body_section = column![
-            button(text(if self.show_params { "v Body" } else { "> Body" })).on_press(
+            button(text(if self.show_body { "v Body" } else { "> Body" })).on_press(
                 Message::Request(RequestMessage::SectionUpdate(RequestSectionUpdate::Body))
-            ),
-            rule::horizontal(4)
+            )
         ];
 
         if self.show_body {
             body_section = body_section.push(text("TODO: REQUEST BODY"));
         }
 
-        column![url_input, param_section, header_section, body_section].into()
+        body_section = body_section.push(rule::horizontal(4));
+
+        scrollable(column![
+            url_input,
+            param_section,
+            header_section,
+            body_section
+        ])
+        .width(Fill)
+        .height(Fill)
+        .into()
     }
 
     pub fn view_res<'a>(
@@ -201,7 +213,7 @@ impl WorkspaceRequest {
                 "unknown"
             };
 
-            let header = row![
+            let header = container(row![
                 text(res.status.as_u16()).width(Fill).center(),
                 text(res.status.canonical_reason().unwrap_or(""))
                     .width(Fill)
@@ -209,18 +221,19 @@ impl WorkspaceRequest {
                 text(ctype).width(FillPortion(10)).center(),
                 horizontal().width(Fill),
                 text(icon).width(Fill).center(),
-            ]
-            .height(FillPortion(1));
+            ])
+            .height(Length::Fixed(40.))
+            .padding(5);
 
             let body = match &res.body {
                 Some(b) => match b {
                     ResponseBody::Text(value) | ResponseBody::Json(value) => {
-                        container(text(value.as_str()).wrapping(text::Wrapping::Word))
+                        container(text(value.trim()).wrapping(text::Wrapping::Word))
                     }
                 },
                 None => container(""),
             }
-            .padding(10);
+            .padding(5);
 
             let body = scrollable(body)
                 .height(FillPortion(15))
@@ -230,7 +243,7 @@ impl WorkspaceRequest {
                 // });
             ;
 
-            column![header, body].into()
+            column![header, body].width(Fill).height(Fill).into()
         } else {
             container(text("No response").center())
                 .width(Fill)
@@ -336,6 +349,12 @@ pub enum ResponseBody {
 }
 
 impl ResponseBody {
+    pub fn len(&self) -> usize {
+        match self {
+            ResponseBody::Text(t) => t.len(),
+            ResponseBody::Json(t) => t.len(),
+        }
+    }
     pub async fn try_from_response(res: reqwest::Response) -> AppResult<Option<Self>> {
         if res.content_length().is_none() {
             tracing::debug!("Response no content");

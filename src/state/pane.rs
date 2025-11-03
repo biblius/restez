@@ -5,7 +5,11 @@ use iced::{
     widget::{PaneGrid, button, container, pane_grid, row, text},
 };
 
-use crate::{AppState, Message, request::WorkspaceRequest, resizeable::ResizableY};
+use crate::{
+    AppState, Message,
+    request::WorkspaceRequest,
+    resizable::{Resizable, ResizableDirection},
+};
 
 const PANE_ID_COLOR_UNFOCUSED: Color = Color::from_rgb(0.7, 0.2, 0.2);
 const PANE_ID_COLOR_FOCUSED: Color = Color::from_rgb(0.2, 0.2, 0.2);
@@ -165,7 +169,7 @@ impl AppState {
                     self.req_running.contains(&request.entry.id),
                 );
 
-                Element::from(ResizableY::new(req, res)) // .explain(Color::from_rgb(1., 0., 0.))
+                Resizable::new(req, res, ResizableDirection::Vertical).into() // .explain(Color::from_rgb(1., 0., 0.))
             }))
             .title_bar(title_bar)
             .style(if is_focused {

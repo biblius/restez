@@ -7,10 +7,13 @@ use crate::{
     model::{WorkspaceCollection, WorkspaceEntryItem},
     request::WorkspaceRequest,
 };
-use iced::widget::{button, rule, scrollable, space};
 use iced::{
     Border, Color, Element, Length,
     widget::{container, row, text},
+};
+use iced::{
+    Length::Fill,
+    widget::{button, rule, scrollable, space},
 };
 use iced::{Shadow, widget};
 use std::{collections::HashMap, f32::consts::PI};
@@ -69,19 +72,19 @@ impl TemplateWorkspace {
         );
 
         container(workspaces)
-            .style(|_| container::Style {
-                text_color: Some(Color::from_rgba(1., 0.5, 0.5, 0.7)),
-                background: None,
-                border: Border {
-                    color: Color::from_rgb(1., 0.5, 0.5),
-                    width: 1.,
-                    radius: (PI / 2.).into(),
-                },
-                shadow: Shadow::default(),
-                snap: true,
-            })
+            // .style(|_| container::Style {
+            //     text_color: Some(Color::from_rgba(1., 0.5, 0.5, 0.7)),
+            //     background: None,
+            //     border: Border {
+            //         color: Color::from_rgb(1., 0.5, 0.5),
+            //         width: 1.,
+            //         radius: (PI / 2.).into(),
+            //     },
+            //     shadow: Shadow::default(),
+            //     snap: true,
+            // })
             .height(Length::Fill)
-            .width(Length::FillPortion(1))
+            .width(Fill)
             .padding(10)
             .into()
     }

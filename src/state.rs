@@ -1,7 +1,7 @@
 pub mod pane;
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     error::Error,
     f32::consts::PI,
 };
@@ -20,7 +20,7 @@ use crate::{
     db::{self, Workspace, WorkspaceEntryCreate},
     menu::{EntryMenuMessage, WorkspaceMenu, WorkspaceMenuMessage},
     request::{self, HttpResponse, RequestMessage, ResponseMessage},
-    resizeable::{ResizableX, ResizableY},
+    resizable::{Resizable, ResizableDirection},
     state::pane::Pane,
 };
 
@@ -40,8 +40,6 @@ pub struct AppState {
     pub(super) panes: Option<iced::widget::pane_grid::State<Pane>>,
 
     pub(super) focus: Option<pane_grid::Pane>,
-
-    main: ResizableX,
 
     req_current: Option<i64>,
 
@@ -82,7 +80,6 @@ impl AppState {
             ws_current: None,
             panes: None,
             focus: None,
-            main: ResizableX::new(300., 100., 1000.),
             req_current: None,
             http_client: reqwest::Client::new(),
             responses: HashMap::new(),
@@ -104,24 +101,13 @@ impl AppState {
         let side = match self.ws_current.as_ref().map(|ws| ws) {
             Some(ws) => ws.view(),
             None => iced::widget::container("Select a workspace to start working.")
-                .style(|_| iced::widget::container::Style {
-                    text_color: Some(iced::Color::from_rgba(1., 1., 1., 0.7)),
-                    background: None,
-                    border: iced::Border {
-                        color: iced::Color::WHITE,
-                        width: 1.,
-                        radius: (PI / 2.).into(),
-                    },
-                    shadow: iced::Shadow::default(),
-                    snap: true,
-                })
                 .padding(10)
-                .width(FillPortion(1))
+                .width(Fill)
                 .height(Fill)
                 .into(),
         };
 
-        let main = self.main.view(side, main);
+        let main = Resizable::new(side, main, ResizableDirection::Horizontal);
 
         return iced::widget::container(
             iced::widget::column![
@@ -146,7 +132,7 @@ impl AppState {
 
             self.view_pane_content(request, panes)
         } else {
-            container("Select a request to begin").into()
+            container("Select a request to begin").width(Fill).into()
         }
     }
 
@@ -173,7 +159,7 @@ impl AppState {
         }
 
         #[cfg(debug_assertions)]
-        if !matches!(message, Message::Resizable(_)) && !matches!(message, Message::Response(_)) {
+        if !matches!(message, Message::Response(_)) {
             tracing::debug!("Message: {message:#?}");
         }
 
@@ -212,6 +198,8 @@ impl AppState {
                         let id = workspace.id;
 
                         self.ws_current = Some(workspace.into());
+                        self.req_current = None;
+                        self.panes = None;
 
                         return Task::perform(
                             db::get_workspace_entries(self.db.clone(), id as i64),
@@ -321,12 +309,6 @@ impl AppState {
             }
             Message::Noop => {}
             Message::Pane(msg) => self.update_panes(msg),
-            Message::Resizable(e) => {
-                self.main.update(e.clone());
-                if let Some(req) = self.req_current {
-                    // self.req_views.get_mut(&req).as_mut().unwrap().update(e);
-                }
-            }
             Message::Request(request_message) => match request_message {
                 RequestMessage::UrlUpdated(url) => {
                     let req = self
@@ -380,9 +362,10 @@ impl AppState {
             },
             Message::Response(msg) => match msg {
                 ResponseMessage::Success(req_id, res) => {
+                    let len = res.body.as_ref().map(|r| r.len());
                     self.req_running.remove(&req_id);
                     self.responses.insert(req_id, res);
-                    tracing::debug!("response inserted");
+                    tracing::debug!("response inserted; len={len:?}");
                 }
                 ResponseMessage::Error(req_id, e) => {
                     self.req_running.remove(&req_id);
