@@ -94,8 +94,6 @@ where
         let max_size = limits.max();
         let state: &ResizableState = tree.state.downcast_ref();
 
-        dbg!(&state);
-
         match self.direction {
             ResizableDirection::Horizontal => {
                 let a_node = self.a.as_widget_mut().layout(
